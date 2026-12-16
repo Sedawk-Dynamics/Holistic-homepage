@@ -8,6 +8,7 @@ import { CountUp } from "@/components/CountUp";
 import { HeroPetals } from "@/components/HeroPetals";
 import { ContactParticles } from "@/components/ContactParticles";
 import { FormNoticeButton } from "@/components/FormNoticeButton";
+import { HomeShopSection } from "@/components/shop/HomeShopSection";
 import { CONTACT, LMS_URL, SHOP_URL, SITE } from "@/lib/site";
 import "./home.css";
 
@@ -549,6 +550,9 @@ export default function HomePage() {
             </Reveal>
           </div>
         </section>
+
+        {/* ===== HEALINGHERBS SHOP (slider + combo offers) ===== */}
+        <HomeShopSection />
 
         {/* ===== PRODUCTS ===== */}
         <section id="products">

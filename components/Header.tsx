@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { LMS_URL, LOGO_ALT, LOGO_HEADER, NAV_LINKS, ROUTES, SHOP_URL } from "@/lib/site";
+import { LMS_URL, LOGO_ALT, LOGO_HEADER, NAV_LINKS, ROUTES } from "@/lib/site";
+import { CartButton } from "@/components/shop/CartButton";
 
 type HeaderProps = {
   /** Where the logo points. Home links to its own hero anchor. */
@@ -61,9 +62,9 @@ export function Header({
             )
           )}
           {/* Only shown inside the opened mobile menu (see #hdr rules in globals.css). */}
-          <a href={SHOP_URL} className="nav-mobile-only" onClick={() => setMenuOpen(false)}>
+          <Link href={ROUTES.shop} className="nav-mobile-only" onClick={() => setMenuOpen(false)}>
             Shop
-          </a>
+          </Link>
           <Link
             href={bookHref}
             className="nav-mobile-only nav-book"
@@ -83,12 +84,13 @@ export function Header({
           <a href={LMS_URL} className="pill pill-purple nav-lms-pill">
             Login to LMS
           </a>
-          <a href={SHOP_URL} className="pill pill-gold">
+          <Link href={ROUTES.shop} className="pill pill-gold">
             Shop
-          </a>
+          </Link>
           <Link href={bookHref} className="btn btn-primary nav-book-btn">
             Book a Session
           </Link>
+          <CartButton />
           <button
             className="menu-btn"
             aria-label="Menu"

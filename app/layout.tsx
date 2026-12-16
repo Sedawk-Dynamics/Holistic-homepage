@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Cormorant_Garamond, Inter } from "next/font/google";
+import { CartProvider } from "@/components/shop/CartProvider";
 import "./globals.css";
+import "./shop.css";
 
 // Weights are listed explicitly to match what the original pages requested from
 // Google Fonts. Discrete `wght@400;500;…` values return static instances, not a
@@ -47,7 +49,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           }}
         />
       </head>
-      <body>{children}</body>
+      <body>
+        <CartProvider>{children}</CartProvider>
+      </body>
     </html>
   );
 }

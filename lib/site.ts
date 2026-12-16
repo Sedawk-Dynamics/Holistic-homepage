@@ -11,6 +11,7 @@ export const ROUTES = {
   psychology: "/psychology",
   matrimonial: "/matrimonial",
   contact: "/contact",
+  shop: "/shop",
   privacy: "/privacy-policy",
   terms: "/terms-of-service",
   refund: "/refund-cancellation-policy",
@@ -53,7 +54,11 @@ export const NAV_LINKS = [
 /** Student login for the training courses (header button + home page band). */
 export const LMS_URL = "https://app.hhpf.in/login.php";
 
-/** Every "Shop" button sends visitors to the external product store. */
+/**
+ * The older external product store. The header "Shop" now goes to the on-site
+ * Healingherbs shop (ROUTES.shop); the home page's original product cards still
+ * link here because those products are sold there.
+ */
 export const SHOP_URL = "https://bachflowertherapy.hhpf.in/#products";
 
 /**

@@ -91,6 +91,36 @@ and its icon, so a partial set is fine.
 The grid shows 4 cards and loads 4 more per click (`PAGE_SIZE` in
 `components/PredictGrid.tsx`).
 
+### Healingherbs shop
+
+`/shop` sells the Healingherbs range: the 10 ml and 30 ml 40-bottle sets, all 38
+Bach essences plus 5 Flower Essence (10 ml / 30 ml each), and 5 Flower Cream 30g.
+A detail page is generated for each product at `/shop/<slug>` (the sets live at
+`/shop/bach-flower-essences-set`). The home page has a compact teaser
+(`components/shop/HomeShopSection.tsx`): a product slider led by the combo sets,
+then the Combo Offers cards. The slider, combo cards and contact band are in
+`components/shop/sections.tsx`, and featured remedies are `FEATURED_ESSENCES` in `lib/shop.ts`.
+
+- **Combo savings** are worked out from your own prices: 40 bottles bought singly
+  vs the set price (`SET_VALUE` in `lib/shop.ts`).
+- **Images:** every product image is shown whole, never cropped. Healingherbs'
+  own bottle shots end mid-label, so that edge sits flush on the card's divider
+  line (`.hh-shelf` in `app/shop.css`). To use full-bottle photos,
+  replace `public/images/healingherbs/<slug>.jpg` with files of the same name. The cream image
+  (`5-flower-cream-30g-full.jpg`) is the complete 30 g tube, cut out of
+  Healingherbs' group photo `1_cream.jpg`.
+
+- **Prices (₹)** live in `PRICES` in `lib/shop.ts`.
+- **Product names, descriptions and images** were copied from healingherbs.co.uk
+  into `lib/healingherbs-data.ts` and `public/images/healingherbs/`.
+- **Flow:** Add to cart → cart drawer → `/checkout` registration form → payment step.
+  The cart is kept in the visitor's browser (localStorage). There is no backend.
+- **Payment link:** set `PAYMENT_LINK` in `lib/shop.ts` (Razorpay / PayU / UPI
+  payment page). Until it's set, the payment step asks the customer to send their
+  order on WhatsApp, prefilled with the items, total and their registration details,
+  and the team replies with a payment link. Once it is set, a "Pay now" button
+  appears and the WhatsApp button stays as a way to send the order details.
+
 ### Fonts and images
 
 Fonts are self-hosted via `next/font` (Cormorant Garamond + Inter) and every image
