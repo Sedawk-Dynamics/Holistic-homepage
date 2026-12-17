@@ -10,8 +10,9 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 const API = "https://api.razorpay.com/v1";
 
 export function razorpayKeys() {
-  const keyId = process.env.RAZORPAY_KEY_ID?.trim();
-  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  // key_id / key_secret: the names first used in the Vercel project; still accepted.
+  const keyId = (process.env.RAZORPAY_KEY_ID || process.env.key_id)?.trim();
+  const keySecret = (process.env.RAZORPAY_KEY_SECRET || process.env.key_secret)?.trim();
   return keyId && keySecret ? { keyId, keySecret } : null;
 }
 
