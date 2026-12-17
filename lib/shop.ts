@@ -18,14 +18,6 @@ export const PRICES = {
   cream30: 2999,
 } as const;
 
-/**
- * Where the "Pay now" button sends a customer once they have registered.
- * Paste a Razorpay / PayU / Instamojo payment page or UPI link here. While it
- * is empty, checkout asks the customer to send the order on WhatsApp and the
- * team replies with a payment link instead.
- */
-export const PAYMENT_LINK = "";
-
 export type Size = "10ml" | "30ml";
 
 /** Everything the cart needs to render a line without looking anything up. */
@@ -108,6 +100,19 @@ export function essenceItem(essence: ScrapedProduct, size: Size): Sellable {
 }
 
 export const findEssence = (slug: string) => ESSENCES.find((e) => e.slug === slug);
+
+/**
+ * The catalogue entry for a cart SKU, or undefined if there is none. The
+ * server prices orders with this, so a price edited in the browser is ignored.
+ */
+export function findSellable(sku: string): Sellable | undefined {
+  if (sku === SETS["10ml"].sku) return SETS["10ml"];
+  if (sku === SETS["30ml"].sku) return SETS["30ml"];
+  if (sku === CREAM_ITEM.sku) return CREAM_ITEM;
+  const m = /^(.+)-(10ml|30ml)$/.exec(sku);
+  const essence = m && findEssence(m[1]);
+  return essence ? essenceItem(essence, m[2] as Size) : undefined;
+}
 
 const inr = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
 /** ₹29,990 — Indian digit grouping, no paise. */

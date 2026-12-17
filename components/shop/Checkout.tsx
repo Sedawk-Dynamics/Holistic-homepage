@@ -1,24 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { CONTACT, ROUTES } from "@/lib/site";
-import { formatINR, PAYMENT_LINK, SHOP_ROUTES, type CartItem } from "@/lib/shop";
+import { formatINR, SHOP_ROUTES, type CartItem } from "@/lib/shop";
+import {
+  EMPTY_REGISTRATION as EMPTY,
+  STATES,
+  validateRegistration as validate,
+  type Registration,
+  type RegistrationErrors,
+} from "@/lib/order";
+import { emailPayment, emailRegistration } from "@/lib/notify";
 import { useCart } from "./CartProvider";
 import { QtyStepper } from "./QtyStepper";
 
 const ORDER_KEY = "hhpf-last-order";
-
-type Registration = {
-  name: string;
-  phone: string;
-  email: string;
-  address: string;
-  city: string;
-  state: string;
-  pincode: string;
-  notes: string;
-};
+const RAZORPAY_SCRIPT = "https://checkout.razorpay.com/v1/checkout.js";
 
 type Order = {
   id: string;
@@ -26,63 +24,51 @@ type Order = {
   items: CartItem[];
   total: number;
   customer: Registration;
+  razorpay: { keyId: string; orderId: string; amount: number };
+  paymentId?: string;
 };
 
-const EMPTY: Registration = {
-  name: "",
-  phone: "",
-  email: "",
-  address: "",
-  city: "",
-  state: "",
-  pincode: "",
-  notes: "",
+type RazorpaySuccess = {
+  razorpay_payment_id: string;
+  razorpay_order_id: string;
+  razorpay_signature: string;
 };
 
-const STATES = [
-  "Andaman and Nicobar Islands", "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar",
-  "Chandigarh", "Chhattisgarh", "Dadra and Nagar Haveli and Daman and Diu", "Delhi", "Goa",
-  "Gujarat", "Haryana", "Himachal Pradesh", "Jammu and Kashmir", "Jharkhand", "Karnataka",
-  "Kerala", "Ladakh", "Lakshadweep", "Madhya Pradesh", "Maharashtra", "Manipur", "Meghalaya",
-  "Mizoram", "Nagaland", "Odisha", "Puducherry", "Punjab", "Rajasthan", "Sikkim", "Tamil Nadu",
-  "Telangana", "Tripura", "Uttar Pradesh", "Uttarakhand", "West Bengal",
-];
+type RazorpayInstance = {
+  open: () => void;
+  on: (event: "payment.failed", cb: (r: { error?: { description?: string } }) => void) => void;
+};
 
-function validate(r: Registration): Partial<Record<keyof Registration, string>> {
-  const e: Partial<Record<keyof Registration, string>> = {};
-  if (r.name.trim().length < 2) e.name = "Please enter your full name.";
-  if (!/^(\+?91[\s-]?)?[6-9]\d{9}$/.test(r.phone.replace(/[\s-]/g, "")))
-    e.phone = "Enter a valid 10-digit Indian mobile number.";
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.email.trim())) e.email = "Enter a valid email address.";
-  if (r.address.trim().length < 6) e.address = "Please enter your delivery address.";
-  if (!r.city.trim()) e.city = "Please enter your city.";
-  if (!r.state) e.state = "Please choose your state.";
-  if (!/^\d{6}$/.test(r.pincode.trim())) e.pincode = "PIN code must be 6 digits.";
-  return e;
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => RazorpayInstance;
+  }
 }
 
-function newOrderId() {
-  const d = new Date();
-  const ymd = `${d.getFullYear() % 100}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
-  const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
-  return `HHPF-${ymd}-${rand}`;
+let scriptPromise: Promise<boolean> | null = null;
+function loadRazorpay(): Promise<boolean> {
+  if (window.Razorpay) return Promise.resolve(true);
+  scriptPromise ??= new Promise((resolve) => {
+    const s = document.createElement("script");
+    s.src = RAZORPAY_SCRIPT;
+    s.async = true;
+    s.onload = () => resolve(true);
+    s.onerror = () => {
+      scriptPromise = null;
+      resolve(false);
+    };
+    document.body.appendChild(s);
+  });
+  return scriptPromise;
 }
 
-function whatsappMessage(order: Order) {
-  const c = order.customer;
-  const lines = [
-    `New order ${order.id}`,
-    "",
-    ...order.items.map((i) => `• ${i.name} (${i.variant}) × ${i.qty} = ${formatINR(i.price * i.qty)}`),
-    `Total: ${formatINR(order.total)}`,
-    "",
-    `Name: ${c.name}`,
-    `Phone: ${c.phone}`,
-    `Email: ${c.email}`,
-    `Address: ${c.address}, ${c.city}, ${c.state} - ${c.pincode}`,
-    c.notes ? `Notes: ${c.notes}` : "",
-  ].filter((l, idx, arr) => l !== "" || arr[idx - 1] !== "");
-  return `${CONTACT.whatsappHref}?text=${encodeURIComponent(lines.join("\n"))}`;
+function saveOrder(order: Order | null) {
+  try {
+    if (order) window.sessionStorage.setItem(ORDER_KEY, JSON.stringify(order));
+    else window.sessionStorage.removeItem(ORDER_KEY);
+  } catch {
+    /* ignore */
+  }
 }
 
 function Steps({ step }: { step: 1 | 2 | 3 }) {
@@ -101,15 +87,20 @@ function Steps({ step }: { step: 1 | 2 | 3 }) {
 export function Checkout() {
   const { items, total, ready, setQty, clear } = useCart();
   const [form, setForm] = useState<Registration>(EMPTY);
-  const [errors, setErrors] = useState<Partial<Record<keyof Registration, string>>>({});
+  const [errors, setErrors] = useState<RegistrationErrors>({});
   const [agreed, setAgreed] = useState(false);
   const [order, setOrder] = useState<Order | null>(null);
+  const [busy, setBusy] = useState<"" | "submitting" | "paying" | "verifying">("");
+  const [message, setMessage] = useState("");
 
-  // A refresh on the payment step should still show the payment link.
+  // A refresh on the payment step should still offer the payment button.
   useEffect(() => {
     try {
       const saved = window.sessionStorage.getItem(ORDER_KEY);
-      if (saved) setOrder(JSON.parse(saved));
+      const parsed = saved ? (JSON.parse(saved) as Order) : null;
+      // Orders saved before online payment existed have no Razorpay order; drop them.
+      if (parsed?.razorpay?.orderId) setOrder(parsed);
+      else if (parsed) window.sessionStorage.removeItem(ORDER_KEY);
     } catch {
       /* ignore */
     }
@@ -120,8 +111,60 @@ export function Checkout() {
     if (errors[k]) setErrors((er) => ({ ...er, [k]: undefined }));
   };
 
-  const submit = (e: React.FormEvent) => {
+  const pay = useCallback(async (o: Order) => {
+    if (!o.razorpay) return;
+    setMessage("");
+    setBusy("paying");
+    if (!(await loadRazorpay()) || !window.Razorpay) {
+      setBusy("");
+      setMessage("Couldn't load the payment window. Check your connection and try again.");
+      return;
+    }
+    const rzp = new window.Razorpay({
+      key: o.razorpay.keyId,
+      order_id: o.razorpay.orderId,
+      amount: o.razorpay.amount,
+      currency: "INR",
+      name: "Holistic Healing Pathways Foundation",
+      description: `Order ${o.id}`,
+      prefill: { name: o.customer.name, email: o.customer.email, contact: o.customer.phone },
+      notes: { hhpf_order: o.id },
+      theme: { color: "#4a1462" },
+      modal: { ondismiss: () => setBusy("") },
+      handler: async (resp: RazorpaySuccess) => {
+        setBusy("verifying");
+        try {
+          const res = await fetch("/api/checkout/verify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(resp),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) throw new Error(data.error);
+          const paid = { ...o, paymentId: data.paymentId as string };
+          saveOrder(paid);
+          setOrder(paid);
+          void emailPayment({ ...paid, paymentId: data.paymentId, razorpayOrderId: data.razorpayOrderId });
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        } catch (err) {
+          setMessage(
+            (err instanceof Error && err.message) ||
+              `We couldn't confirm your payment. If money was deducted, please call ${CONTACT.phone} with order ${o.id}.`
+          );
+        } finally {
+          setBusy("");
+        }
+      },
+    });
+    rzp.on("payment.failed", (r) => {
+      setMessage(`Payment failed${r.error?.description ? `: ${r.error.description}` : ""}. You can try again.`);
+    });
+    rzp.open();
+  }, []);
+
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     const found = validate(form);
     setErrors(found);
     if (Object.keys(found).length || !agreed) {
@@ -131,40 +174,59 @@ export function Checkout() {
       );
       return;
     }
-    const placed: Order = {
-      id: newOrderId(),
-      createdAt: new Date().toISOString(),
-      items,
-      total,
-      customer: { ...form, name: form.name.trim(), email: form.email.trim() },
-    };
+
+    setMessage("");
+    setBusy("submitting");
     try {
-      window.sessionStorage.setItem(ORDER_KEY, JSON.stringify(placed));
+      const res = await fetch("/api/checkout/order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customer: form, items: items.map((i) => ({ sku: i.sku, qty: i.qty })) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (data.fields) setErrors(data.fields);
+        setMessage(data.error || "Something went wrong. Please try again.");
+        setBusy("");
+        return;
+      }
+      const placed: Order = {
+        id: data.orderId,
+        createdAt: new Date().toISOString(),
+        items: data.items,
+        total: data.total,
+        customer: { ...form, name: form.name.trim(), email: form.email.trim() },
+        razorpay: data.razorpay,
+      };
+      saveOrder(placed);
+      setOrder(placed);
+      clear();
+      setBusy("");
+      // Fire-and-forget: the payment window opens without waiting for the email.
+      void emailRegistration(placed);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      pay(placed);
     } catch {
-      /* ignore */
+      setMessage("Network error. Please check your connection and try again.");
+      setBusy("");
     }
-    setOrder(placed);
-    clear();
-    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const startOver = () => {
-    try {
-      window.sessionStorage.removeItem(ORDER_KEY);
-    } catch {
-      /* ignore */
-    }
+    saveOrder(null);
     setOrder(null);
     setForm(EMPTY);
     setAgreed(false);
+    setMessage("");
   };
 
   /* ---------- step 3: payment ---------- */
   if (order) {
-    const wa = whatsappMessage(order);
+    const first = order.customer.name.split(" ")[0];
+    const paid = Boolean(order.paymentId);
     return (
       <div className="hh-checkout">
-        <h1>Complete your payment</h1>
+        <h1>{paid ? "Order confirmed" : "Complete your payment"}</h1>
         <Steps step={3} />
         <div className="hh-card hh-panel hh-paid" aria-live="polite">
           <div className="tick">
@@ -172,37 +234,48 @@ export function Checkout() {
               <path d="M20 6 9 17l-5-5" />
             </svg>
           </div>
-          <h2>Thank you, {order.customer.name.split(" ")[0]}!</h2>
-          <p className="sub">Your registration is complete. Your order number is:</p>
-          <div className="hh-order-id">{order.id}</div>
-          <p>
-            Amount payable: <strong>{formatINR(order.total)}</strong>
-          </p>
+          {paid ? (
+            <>
+              <h2>Payment received — thank you, {first}!</h2>
+              <p className="sub">We&apos;ve received {formatINR(order.total)}. Your order number is:</p>
+              <div className="hh-order-id">{order.id}</div>
+              <p className="hh-pay-note">
+                Payment ID: {order.paymentId}
+                <br />
+                We&apos;ll contact you shortly about delivery. Questions? Call{" "}
+                <a href={CONTACT.phoneHref}>{CONTACT.phone}</a>.
+              </p>
+            </>
+          ) : (
+            <>
+              <h2>Thank you, {first}!</h2>
+              <p className="sub">Your registration is complete. Your order number is:</p>
+              <div className="hh-order-id">{order.id}</div>
+              <p>
+                Amount payable: <strong>{formatINR(order.total)}</strong>
+              </p>
 
-          <div className="hh-pay">
-            {PAYMENT_LINK ? (
-              <>
-                <a href={PAYMENT_LINK} target="_blank" rel="noopener noreferrer" className="hh-btn hh-btn-plum">
-                  Pay {formatINR(order.total)} now
-                </a>
-                <a href={wa} target="_blank" rel="noopener noreferrer" className="hh-btn hh-btn-gold">
-                  Send order details on WhatsApp
-                </a>
-              </>
-            ) : (
-              <a href={wa} target="_blank" rel="noopener noreferrer" className="hh-btn hh-btn-plum">
-                Get payment link on WhatsApp
-              </a>
-            )}
-          </div>
-          <p className="hh-pay-note">
-            {PAYMENT_LINK
-              ? `Please mention ${order.id} in the payment note. `
-              : "Tap above to send us your order — we'll reply with your secure payment link. "}
-            Questions? Call <a href={CONTACT.phoneHref}>{CONTACT.phone}</a>.
-          </p>
+              <div className="hh-pay">
+                <button className="hh-btn hh-btn-plum" onClick={() => pay(order)} disabled={!!busy}>
+                  {busy === "verifying"
+                    ? "Confirming payment…"
+                    : busy === "paying"
+                      ? "Opening payment…"
+                      : `Pay ${formatINR(order.total)} now`}
+                </button>
+              </div>
+              {message && (
+                <p className="err" role="alert" style={{ marginTop: 14 }}>
+                  {message}
+                </p>
+              )}
+              <p className="hh-pay-note">
+                Payments are processed securely by Razorpay (UPI, cards, net banking, wallets). Questions? Call <a href={CONTACT.phoneHref}>{CONTACT.phone}</a>.
+              </p>
+            </>
+          )}
           <p style={{ marginTop: 18 }}>
-            <button className="hh-link" onClick={startOver}>
+            <button className="hh-link" onClick={startOver} disabled={busy === "verifying"}>
               Start a new order
             </button>
           </p>
@@ -317,8 +390,13 @@ export function Checkout() {
               <Link href={ROUTES.refund}>Cancellation Policy</Link>.
             </span>
           </label>
-          <button type="submit" className="hh-btn hh-btn-plum" disabled={!agreed}>
-            Register &amp; continue to payment
+          {message && (
+            <p className="err full" role="alert">
+              {message}
+            </p>
+          )}
+          <button type="submit" className="hh-btn hh-btn-plum" disabled={!agreed || !!busy}>
+            {busy === "submitting" ? "Submitting…" : <>Register &amp; continue to payment</>}
           </button>
         </form>
       </div>
